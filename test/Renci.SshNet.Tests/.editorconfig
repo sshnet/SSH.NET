@@ -312,6 +312,9 @@ dotnet_diagnostic.MA0026.severity = silent
 # https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0042.md
 dotnet_diagnostic.MA0042.severity = silent
 
+# MA0127: Use String.Equals instead of is pattern
+dotnet_diagnostic.MA0127.severity = silent
+
 # MA0160: Use ContainsKey instead of TryGetValue
 # https://github.com/meziantou/Meziantou.Analyzer/blob/main/docs/Rules/MA0160.md
 dotnet_diagnostic.MA0160.severity = silent

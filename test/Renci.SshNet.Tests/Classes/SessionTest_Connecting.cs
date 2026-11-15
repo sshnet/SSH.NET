@@ -14,6 +14,48 @@ namespace Renci.SshNet.Tests.Classes
     public class SessionTest_Connecting : SshServerTestBase
     {
         [TestMethod]
+        public void ServerWaitsForClientKeyExchangeInit_ShouldConnect()
+        {
+            // A regression test for https://github.com/sshnet/SSH.NET/issues/767.
+
+            Server.Start(static async server =>
+            {
+                await server.ExchangeIdentificationAsync();
+                await server.NegotiateAlgorithmsAsync(waitForClient: true);
+                await server.ExchangeKeysAsync();
+                await server.AuthenticateAsync();
+                await server.ServeAsync();
+            });
+
+            using var client = new SshClient(Server.CreateConnectionInfo());
+
+            client.Connect();
+
+            Assert.IsTrue(client.IsConnected);
+        }
+
+        [TestMethod]
+        public void ServerSendsBadPacketLength_ShouldThrow()
+        {
+            Server.Start(static async server =>
+            {
+                await server.ExchangeIdentificationAsync();
+
+                // Sent before key exchange so that it is actually raw (plaintext) at the client.
+                await server.WriteRawAsync([0x0a, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05]);
+                await server.ServeAsync();
+            });
+
+            using var client = new SshClient(Server.CreateConnectionInfo());
+
+            var exception = Assert.ThrowsExactly<SshConnectionException>(client.Connect);
+
+            Assert.AreEqual(DisconnectReason.ProtocolError, exception.DisconnectReason);
+            Assert.AreEqual("Bad packet length: 168101125.", exception.Message);
+            Assert.IsNull(exception.InnerException);
+        }
+
+        [TestMethod]
         public void StrictKex_ServerSendsIgnoreMessageBeforeKexInit_ShouldThrow()
         {
             Server.Start(static async server =>

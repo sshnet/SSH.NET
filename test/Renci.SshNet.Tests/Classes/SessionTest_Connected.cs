@@ -1,363 +1,290 @@
-﻿using System;
+﻿#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
-using System.Net.Sockets;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using Moq;
-
+using Renci.SshNet.Common;
 using Renci.SshNet.Messages.Connection;
 using Renci.SshNet.Messages.Transport;
-using Renci.SshNet.Tests.Common;
+using Renci.SshNet.Tests.TestServer;
 
 namespace Renci.SshNet.Tests.Classes
 {
+    /// <summary>
+    /// What the client does once it is connected, when either end ends the connection or the server
+    /// misbehaves.
+    /// </summary>
     [TestClass]
-    public class SessionTest_Connected : SessionTest_ConnectedBase
+    public class SessionTest_Connected : SshServerTestBase
     {
-        private IgnoreMessage _ignoreMessage;
+        private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(5);
 
-        protected override void SetupData()
+        public enum ServerHangUp
         {
-            base.SetupData();
-
-            var data = new byte[10];
-            Random.NextBytes(data);
-            _ignoreMessage = new IgnoreMessage(data);
-        }
-
-        protected override void Act()
-        {
+            ShutdownSend,
+            ShutdownSendAfterPartialPacket,
+            Reset,
         }
 
         [TestMethod]
-        public void ClientVersionIsRenciSshNet()
+        [Timeout(10_000)]
+        public void Disconnect_TellsTheServerAndRaisesNoError()
         {
-            Assert.IsTrue(Regex.IsMatch(
-                Session.ClientVersion,
-                // Ends with e.g. 2024.1.1 plus some optional metadata not containing '-'
-                @"^SSH-2\.0-Renci\.SshNet\.SshClient\.\d{4}\.\d+\.\d+(_[a-zA-Z0-9_\.]+)?$"));
+            Server.Start();
+
+            using var client = new SshClient(Server.CreateConnectionInfo());
+            var errors = new List<ExceptionEventArgs>();
+            client.ErrorOccurred += (_, e) => errors.Add(e);
+            client.Connect();
+
+            client.Disconnect();
+
+            Assert.IsFalse(client.IsConnected);
+            Assert.IsTrue(SpinWait.SpinUntil(() => Server.ReceivedMessages.OfType<DisconnectMessage>().Any(), WaitTimeout));
+            Assert.AreEqual(DisconnectReason.ByApplication, Server.ReceivedMessages.OfType<DisconnectMessage>().Single().ReasonCode);
+
+            var exception = Assert.ThrowsExactly<SshConnectionException>(() => client.RunCommand("anything"));
+            Assert.AreEqual("Client not connected.", exception.Message);
+
+            client.Disconnect();
+            client.Dispose();
+
+            Assert.IsEmpty(errors);
         }
 
         [TestMethod]
-        public void IncludeStrictKexPseudoAlgorithmInInitKex()
-        {
-            Assert.IsTrue(FirstKexReceived.Wait(1000));
-            Assert.IsNotEmpty(ServerBytesReceivedRegister);
-
-            var kexInitMessage = new KeyExchangeInitMessage();
-            kexInitMessage.Load(ServerBytesReceivedRegister[0], 4 + 1 + 1, ServerBytesReceivedRegister[0].Length - 4 - 1 - 1);
-            Assert.IsTrue(kexInitMessage.KeyExchangeAlgorithms.Contains("kex-strict-c-v00@openssh.com"));
-        }
-
-        [TestMethod]
-        public void ShouldNotIncludeStrictKexPseudoAlgorithmInSubsequentKex()
-        {
-            Assert.IsTrue(FirstKexReceived.Wait(1000));
-
-            using var subsequentKexReceived = new ManualResetEventSlim();
-            bool kexContainsPseudoAlg = true;
-
-            ServerListener.BytesReceived += ServerListener_BytesReceived;
-
-            void ServerListener_BytesReceived(byte[] bytesReceived, Socket socket)
-            {
-                if (bytesReceived.Length > 5 && bytesReceived[5] == 20)
-                {
-                    // SSH_MSG_KEXINIT = 20
-                    var kexInitMessage = new KeyExchangeInitMessage();
-                    kexInitMessage.Load(bytesReceived, 6, bytesReceived.Length - 6);
-                    kexContainsPseudoAlg = kexInitMessage.KeyExchangeAlgorithms.Contains("kex-strict-c-v00@openssh.com");
-                    subsequentKexReceived.Set();
-                }
-            }
-
-            Session.SendMessage(Session.ClientInitMessage);
-
-            Assert.IsTrue(subsequentKexReceived.Wait(1000));
-            Assert.IsFalse(kexContainsPseudoAlg);
-
-            ServerListener.BytesReceived -= ServerListener_BytesReceived;
-        }
-
-        [TestMethod]
-        public void ConnectionInfoShouldReturnConnectionInfoPassedThroughConstructor()
-        {
-            Assert.AreSame(ConnectionInfo, Session.ConnectionInfo);
-        }
-
-        [TestMethod]
-        public void IsConnectedShouldReturnTrue()
-        {
-            Assert.IsTrue(Session.IsConnected);
-        }
-
-        [TestMethod]
-        public void SendMessageShouldSendPacketToServer()
-        {
-            Thread.Sleep(100);
-
-            ServerBytesReceivedRegister.Clear();
-
-            Session.SendMessage(_ignoreMessage);
-
-            // give session time to process message
-            Thread.Sleep(100);
-
-            Assert.HasCount(1, ServerBytesReceivedRegister);
-        }
-
-        [TestMethod]
-        [DataRow(true)]
+        [Timeout(10_000)]
         [DataRow(false)]
-        public void UnknownGlobalRequestWithWantReply(bool wantReply)
+        [DataRow(true)]
+        public async Task ServerSendsDisconnect_DisconnectsWithoutError(bool thenShutsDownSocket)
         {
-            Thread.Sleep(100);
+            Server.Start();
 
-            ServerBytesReceivedRegister.Clear();
+            using var client = new SshClient(Server.CreateConnectionInfo());
+            var errors = new List<ExceptionEventArgs>();
+            client.ErrorOccurred += (_, e) => errors.Add(e);
+            client.Connect();
 
-            var globalRequest =
-                new GlobalRequestMessage(Encoding.ASCII.GetBytes("unknown-request"), wantReply).GetPacket(8, null);
+            await Server.SendAsync(new DisconnectMessage(DisconnectReason.ServiceNotAvailable, "Not today!"));
 
-            ServerSocket.Send(globalRequest, 4, globalRequest.Length - 4, SocketFlags.None);
-
-            Thread.Sleep(100);
-
-            if (wantReply)
+            if (thenShutsDownSocket)
             {
-                // Should have sent a failure reply.
-                Assert.HasCount(1, ServerBytesReceivedRegister);
-                Assert.AreEqual(82, ServerBytesReceivedRegister[0][5], "Expected to have sent SSH_MSG_REQUEST_FAILURE(82)");
-            }
-            else
-            {
-                // Should not have sent any reply.
-                Assert.IsEmpty(ServerBytesReceivedRegister);
+                Server.ShutdownSend();
             }
 
-            Assert.IsEmpty(ErrorOccurredRegister);
+            Assert.IsTrue(SpinWait.SpinUntil(() => !client.IsConnected, WaitTimeout));
+
+            client.Disconnect();
+            client.Dispose();
+
+            Assert.IsEmpty(errors);
         }
 
         [TestMethod]
-        public void SessionIdShouldReturnExchangeHashCalculatedFromKeyExchangeInitMessage()
+        [Timeout(10_000)]
+        [DataRow(ServerHangUp.ShutdownSend)]
+        [DataRow(ServerHangUp.ShutdownSendAfterPartialPacket)]
+        [DataRow(ServerHangUp.Reset)]
+        public async Task ServerDropsConnection_RaisesErrorOccurred(ServerHangUp hangUp)
         {
-            Assert.IsNotNull(Session.SessionId);
-            Assert.AreSame(SessionId, Session.SessionId);
-        }
+            Server.Start();
 
-        [TestMethod]
-        public void ServerVersionShouldNotReturnNull()
-        {
-            Assert.IsNotNull(Session.ServerVersion);
-            Assert.AreEqual("SSH-2.0-OurServerStub", Session.ServerVersion);
-        }
-
-        [TestMethod]
-        public void WaitOnHandle_WaitHandle_ShouldThrowArgumentNullExceptionWhenWaitHandleIsNull()
-        {
-            const WaitHandle waitHandle = null;
-
-            try
+            using var client = new SshClient(Server.CreateConnectionInfo());
+            var errors = new List<ExceptionEventArgs>();
+            using var errorOccurred = new ManualResetEventSlim();
+            client.ErrorOccurred += (_, e) =>
             {
-                Session.WaitOnHandle(waitHandle);
-                Assert.Fail();
+                errors.Add(e);
+                errorOccurred.Set();
+            };
+            client.Connect();
+
+            switch (hangUp)
+            {
+                case ServerHangUp.ShutdownSend:
+                    Server.ShutdownSend();
+                    break;
+                case ServerHangUp.ShutdownSendAfterPartialPacket:
+                    await Server.WriteRawAsync([0x0a, 0x05, 0x05]);
+                    Server.ShutdownSend();
+                    break;
+                case ServerHangUp.Reset:
+                    Server.Reset();
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(hangUp));
             }
-            catch (ArgumentNullException ex)
+
+            Assert.IsTrue(errorOccurred.Wait(WaitTimeout));
+
+            // IsConnected settles just after ErrorOccurred is raised.
+            Assert.IsTrue(SpinWait.SpinUntil(() => !client.IsConnected, WaitTimeout));
+
+            client.Disconnect();
+            client.Dispose();
+
+            Assert.HasCount(1, errors);
+
+            var exception = Assert.IsInstanceOfType<SshConnectionException>(errors[0].Exception);
+
+            Assert.AreEqual(DisconnectReason.ConnectionLost, exception.DisconnectReason);
+
+            if (hangUp != ServerHangUp.Reset)
             {
-                Assert.IsNull(ex.InnerException);
-                Assert.AreEqual("waitHandle", ex.ParamName);
-            }
-        }
-
-        [TestMethod]
-        public void WaitOnHandle_WaitHandleAndTimeout_ShouldThrowArgumentNullExceptionWhenWaitHandleIsNull()
-        {
-            const WaitHandle waitHandle = null;
-            var timeout = TimeSpan.FromMinutes(5);
-
-            try
-            {
-                Session.WaitOnHandle(waitHandle, timeout);
-                Assert.Fail();
-            }
-            catch (ArgumentNullException ex)
-            {
-                Assert.IsNull(ex.InnerException);
-                Assert.AreEqual("waitHandle", ex.ParamName);
-            }
-        }
-
-        [TestMethod]
-        public void ISession_ConnectionInfoShouldReturnConnectionInfoPassedThroughConstructor()
-        {
-            var session = (ISession)Session;
-            Assert.AreSame(ConnectionInfo, session.ConnectionInfo);
-        }
-
-        [TestMethod]
-        public void ISession_MessageListenerCompletedShouldNotBeSignaled()
-        {
-            var session = (ISession)Session;
-
-            Assert.IsNotNull(session.MessageListenerCompleted);
-            Assert.IsFalse(session.MessageListenerCompleted.WaitOne(0));
-        }
-
-        [TestMethod]
-        public void ISession_SendMessageShouldSendPacketToServer()
-        {
-            Thread.Sleep(100);
-
-            var session = (ISession)Session;
-            ServerBytesReceivedRegister.Clear();
-
-            session.SendMessage(_ignoreMessage);
-
-            // give session time to process message
-            Thread.Sleep(100);
-
-            Assert.HasCount(1, ServerBytesReceivedRegister);
-        }
-
-        [TestMethod]
-        public void ISession_TrySendMessageShouldSendPacketToServerAndReturnTrue()
-        {
-            Thread.Sleep(100);
-
-            var session = (ISession)Session;
-            ServerBytesReceivedRegister.Clear();
-
-            var actual = session.TrySendMessage(new IgnoreMessage());
-
-            // give session time to process message
-            Thread.Sleep(100);
-
-            Assert.IsTrue(actual);
-            Assert.HasCount(1, ServerBytesReceivedRegister);
-        }
-
-        [TestMethod]
-        public void ISession_WaitOnHandleShouldThrowArgumentNullExceptionWhenWaitHandleIsNull()
-        {
-            const WaitHandle waitHandle = null;
-            var session = (ISession)Session;
-
-            try
-            {
-                session.WaitOnHandle(waitHandle);
-                Assert.Fail();
-            }
-            catch (ArgumentNullException ex)
-            {
-                Assert.IsNull(ex.InnerException);
-                Assert.AreEqual("waitHandle", ex.ParamName);
+                Assert.AreEqual("An established connection was aborted by the server.", exception.Message);
             }
         }
 
         [TestMethod]
-        public void ISession_TryWait_WaitHandleAndTimeout_ShouldReturnSuccessIfWaitHandleIsSignaled()
+        [Timeout(10_000)]
+        public async Task ServerSendsUnsupportedMessageType_RaisesErrorOccurred()
         {
-            var session = (ISession)Session;
-            using var waitHandle = new ManualResetEvent(true);
+            // This test verifies the current behavior, but this is not necessarily the behavior we want.
+            // We should consider treating any exception as a "disconnect" since we're effectively interrupting
+            // the message loop.
 
-            var result = session.TryWait(waitHandle, TimeSpan.Zero);
+            Server.Start();
 
-            Assert.AreEqual(WaitResult.Success, result);
-        }
-
-        [TestMethod]
-        public void ISession_TryWait_WaitHandleAndTimeout_ShouldReturnTimedOutIfWaitHandleIsNotSignaled()
-        {
-            var session = (ISession)Session;
-            using var waitHandle = new ManualResetEvent(false);
-
-            var result = session.TryWait(waitHandle, TimeSpan.Zero);
-
-            Assert.AreEqual(WaitResult.TimedOut, result);
-        }
-
-        [TestMethod]
-        public void ISession_TryWait_WaitHandleAndTimeout_ShouldThrowArgumentNullExceptionWhenWaitHandleIsNull()
-        {
-            var session = (ISession)Session;
-            const WaitHandle waitHandle = null;
-
-            try
+            using var client = new SshClient(Server.CreateConnectionInfo());
+            var errors = new List<ExceptionEventArgs>();
+            using var errorOccurred = new ManualResetEventSlim();
+            client.ErrorOccurred += (_, e) =>
             {
-                _ = session.TryWait(waitHandle, Timeout.InfiniteTimeSpan);
-                Assert.Fail();
-            }
-            catch (ArgumentNullException ex)
+                errors.Add(e);
+                errorOccurred.Set();
+            };
+            client.Connect();
+
+            // 255 is in the range reserved for local extensions, and nothing has claimed it.
+            await Server.SendAsync([255, 5, 5]);
+
+            Assert.IsTrue(errorOccurred.Wait(WaitTimeout));
+
+            // IsConnected settles just after ErrorOccurred is raised.
+            Assert.IsTrue(SpinWait.SpinUntil(() => !client.IsConnected, WaitTimeout));
+
+            client.Disconnect();
+            client.Dispose();
+
+            Assert.HasCount(1, errors);
+
+            var exception = Assert.IsExactInstanceOfType<SshException>(errors[0].Exception);
+
+            Assert.AreEqual("Message type 255 is not supported.", errors[0].Exception.Message);
+        }
+
+        [TestMethod]
+        [Timeout(10_000)]
+        public void GlobalRequests_AreRefusedWhenAReplyIsWanted()
+        {
+            Server.Start(static async server =>
             {
-                Assert.IsNull(ex.InnerException);
-                Assert.AreEqual("waitHandle", ex.ParamName);
-            }
+                await server.ExchangeIdentificationAsync();
+                await server.NegotiateAlgorithmsAsync();
+                await server.ExchangeKeysAsync();
+                await server.AuthenticateAsync();
+                await server.SendAsync(new GlobalRequestMessage(Encoding.ASCII.GetBytes("unknown-request"), wantReply: false));
+                await server.SendAsync(new GlobalRequestMessage(Encoding.ASCII.GetBytes("unknown-request"), wantReply: true));
+                await server.ServeAsync();
+            });
+
+            using var client = new SshClient(Server.CreateConnectionInfo());
+            var errors = new List<ExceptionEventArgs>();
+            client.ErrorOccurred += (_, e) => errors.Add(e);
+            client.Connect();
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => Server.ReceivedMessages.OfType<RequestFailureMessage>().Any(), WaitTimeout));
+
+            // The client answers in order, so once the server has read the client's disconnect it has read
+            // any answer to the first request too.
+            client.Disconnect();
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => Server.ReceivedMessages.OfType<DisconnectMessage>().Any(), WaitTimeout));
+            Assert.HasCount(1, Server.ReceivedMessages.OfType<RequestFailureMessage>().ToArray());
+            Assert.IsEmpty(errors);
         }
 
+        /// <summary>
+        /// The server starts a second key exchange straight after authentication. The connection carries on
+        /// under the new keys, and the client does not offer strict key exchange again: it is agreed on the
+        /// first key exchange only.
+        /// </summary>
         [TestMethod]
-        public void ISession_TryWait_WaitHandleAndTimeoutAndException_ShouldReturnSuccessIfWaitHandleIsSignaled()
+        [Timeout(10_000)]
+        public void ServerStartsAnotherKeyExchange_ConnectionCarriesOn()
         {
-            var session = (ISession)Session;
-            using var waitHandle = new ManualResetEvent(true);
-
-            var result = session.TryWait(waitHandle, TimeSpan.Zero, out var exception);
-
-            Assert.AreEqual(WaitResult.Success, result);
-            Assert.IsNull(exception);
-        }
-
-        [TestMethod]
-        public void ISession_TryWait_WaitHandleAndTimeoutAndException_ShouldReturnTimedOutIfWaitHandleIsNotSignaled()
-        {
-            var session = (ISession)Session;
-            using var waitHandle = new ManualResetEvent(false);
-
-            var result = session.TryWait(waitHandle, TimeSpan.Zero, out var exception);
-
-            Assert.AreEqual(WaitResult.TimedOut, result);
-            Assert.IsNull(exception);
-        }
-
-        [TestMethod]
-        public void ISession_TryWait_WaitHandleAndTimeoutAndException_ShouldThrowArgumentNullExceptionWhenWaitHandleIsNull()
-        {
-            var session = (ISession)Session;
-            const WaitHandle waitHandle = null;
-            Exception exception = null;
-
-            try
+            Server.Start(static async server =>
             {
-                session.TryWait(waitHandle, Timeout.InfiniteTimeSpan, out exception);
-                Assert.Fail();
-            }
-            catch (ArgumentNullException ex)
+                await server.ExchangeIdentificationAsync();
+                await server.NegotiateAlgorithmsAsync();
+                await server.ExchangeKeysAsync();
+                await server.AuthenticateAsync();
+
+                await server.NegotiateAlgorithmsAsync();
+                await server.ExchangeKeysAsync();
+
+                // The client answers this under the new keys, and the server only records the answer if its
+                // MAC verifies.
+                await server.SendAsync(new GlobalRequestMessage(Encoding.ASCII.GetBytes("are-you-there"), wantReply: true));
+                await server.ServeAsync();
+            });
+
+            using var client = new SshClient(Server.CreateConnectionInfo());
+
+            client.Connect();
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => Server.ReceivedMessages.OfType<RequestFailureMessage>().Any(), WaitTimeout));
+            Assert.IsTrue(client.IsConnected);
+
+            var keyExchangeInits = Server.ReceivedMessages.OfType<KeyExchangeInitMessage>().ToArray();
+
+            Assert.HasCount(2, keyExchangeInits);
+            Assert.Contains("kex-strict-c-v00@openssh.com", keyExchangeInits[0].KeyExchangeAlgorithms);
+            Assert.DoesNotContain("kex-strict-c-v00@openssh.com", keyExchangeInits[1].KeyExchangeAlgorithms);
+        }
+
+        [TestMethod]
+        [Timeout(60_000)]
+        public async Task ServerAndClientDisconnectAtOnce_NeitherThrows()
+        {
+            for (var i = 0; i < 50; i++)
             {
-                Assert.IsNull(ex.InnerException);
-                Assert.AreEqual("waitHandle", ex.ParamName);
-                Assert.IsNull(exception);
+                var server = new SshServer();
+
+                try
+                {
+                    server.Start();
+
+                    using var client = new SshClient(server.CreateConnectionInfo());
+
+                    client.Connect();
+
+                    var serverDisconnect = server.SendAsync(new DisconnectMessage(DisconnectReason.ServiceNotAvailable, "Not today!"));
+
+                    client.Disconnect();
+
+                    try
+                    {
+                        await serverDisconnect;
+                    }
+                    catch (IOException)
+                    {
+                        // The client closed the connection first.
+                    }
+                }
+                finally
+                {
+                    server.Dispose();
+                }
+
+                server.ThrowIfFaulted();
             }
-        }
-
-        [TestMethod]
-        public void ClientSocketShouldBeConnected()
-        {
-            Assert.IsNotNull(ClientSocket);
-            Assert.IsTrue(ClientSocket.Connected);
-        }
-
-        [TestMethod]
-        public void CreateConnectorOnServiceFactoryShouldHaveBeenInvokedOnce()
-        {
-            ServiceFactoryMock.Verify(p => p.CreateConnector(ConnectionInfo, SocketFactoryMock.Object), Times.Once());
-        }
-
-        [TestMethod]
-        public void ConnectorOnConnectorShouldHaveBeenInvokedOnce()
-        {
-            ConnectorMock.Verify(p => p.Connect(ConnectionInfo), Times.Once());
         }
     }
 }

@@ -26,11 +26,16 @@ namespace Renci.SshNet.Tests.Classes
         [TestInitialize]
         public void Initialize()
         {
+            _shellStream = CreateShellStream(Encoding.UTF8);
+        }
+
+        private ShellStream CreateShellStream(Encoding encoding)
+        {
             _channelSessionStub = new ChannelSessionStub();
 
             var connectionInfoMock = new Mock<IConnectionInfo>();
 
-            connectionInfoMock.Setup(p => p.Encoding).Returns(Encoding.UTF8);
+            connectionInfoMock.Setup(p => p.Encoding).Returns(encoding);
 
             var sessionMock = new Mock<ISession>();
             sessionMock.Setup(p => p.SessionLoggerFactory).Returns(NullLoggerFactory.Instance);
@@ -38,7 +43,7 @@ namespace Renci.SshNet.Tests.Classes
             sessionMock.Setup(p => p.ConnectionInfo).Returns(connectionInfoMock.Object);
             sessionMock.Setup(p => p.CreateChannelSession()).Returns(_channelSessionStub);
 
-            _shellStream = new ShellStream(
+            return new ShellStream(
                 sessionMock.Object,
                 "terminalName",
                 columns: 80,
@@ -305,21 +310,74 @@ namespace Renci.SshNet.Tests.Classes
         }
 
         [TestMethod]
-        [DataRow(new byte[] { 0xF8 }, DisplayName = "Lone invalid byte")]
-        [DataRow(new byte[] { 0xE2, 0x82 }, DisplayName = "Truncated sequence")]
-        [DataRow(new byte[] { 0xFF, 0xFF }, DisplayName = "Two invalid bytes")]
-        public void Expect_Regex_InvalidBytes_DiscardsOnlyMatchedBytes(byte[] invalid)
+        [DataRow("\uFFFD", DisplayName = "Default replacement")]
+        [DataRow("[?]", DisplayName = "Multi-char replacement")]
+        [DataRow("", DisplayName = "Empty replacement")]
+        public void Expect_Regex_InvalidBytes_DiscardsOnlyMatchedBytes(string replacement)
         {
-            _channelSessionStub.Receive([(byte)'a', .. invalid, (byte)'b', (byte)'>', (byte)' ', (byte)'c']);
+            // Re-encoding a replacement string does not give back the bytes it replaced. And
+            // under the empty or multi-char replacements, a byte prefix ending inside a
+            // multi-byte sequence decodes to 0 or 3 extra characters rather than 1.
+            var encoding = Encoding.GetEncoding("utf-8", EncoderFallback.ReplacementFallback, new DecoderReplacementFallback(replacement));
+            _shellStream = CreateShellStream(encoding);
 
-            var expected = Encoding.UTF8.GetString([(byte)'a', .. invalid, (byte)'b', (byte)'>']);
+            // A truncated sequence (E2 82) and a lone invalid byte (FF).
+            _channelSessionStub.Receive([.. "日本>한"u8, 0xE2, 0x82, 0xFF, .. "> rest"u8]);
 
-            Assert.AreEqual(expected, _shellStream.Expect(new Regex(">")));
-            Assert.AreEqual(" c", _shellStream.Read());
+            Assert.AreEqual("日本>", _shellStream.Expect(new Regex(">")));
+            Assert.AreEqual("한" + replacement + replacement + ">", _shellStream.Expect(new Regex(">")));
+            Assert.AreEqual(" rest", _shellStream.Read());
+        }
 
-            _channelSessionStub.Receive(Encoding.UTF8.GetBytes("next>"));
+        [TestMethod]
+        [DataRow("\uFFFD", DisplayName = "Default replacement")]
+        [DataRow("[?]", DisplayName = "Multi-char replacement")]
+        [DataRow("", DisplayName = "Empty replacement")]
+        public void Expect_Regex_CustomEncoding_DiscardsOnlyMatchedBytes(string replacement)
+        {
+            // A custom encoding's decoder uses the base Decoder.Convert, which can stop short, or
+            // output exactly the matched text while also consuming the first byte of the next
+            // character, so for valid text we must use the re-encoded count rather than Convert's.
+            var encoding = new CustomEncoding(Encoding.GetEncoding("utf-8", EncoderFallback.ReplacementFallback, new DecoderReplacementFallback(replacement)));
+            _shellStream = CreateShellStream(encoding);
 
-            Assert.AreEqual("next>", _shellStream.Expect(new Regex(">")));
+            _channelSessionStub.Receive([.. "日本>한> rest"u8]);
+
+            Assert.AreEqual("日本>", _shellStream.Expect(new Regex(">")));
+            Assert.AreEqual("한>", _shellStream.Expect(new Regex(">")));
+            Assert.AreEqual(" rest", _shellStream.Read());
+        }
+
+        [TestMethod]
+        public void Expect_Regex_GB18030_DiscardsOnlyMatchedBytes()
+        {
+#if NET
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+#endif
+            // '¥' is a four-byte sequence in GB18030, and its first two bytes alone decode
+            // to two characters ("?0") under the default fallback.
+            var encoding = Encoding.GetEncoding("GB18030");
+            _shellStream = CreateShellStream(encoding);
+
+            _channelSessionStub.Receive([.. encoding.GetBytes("a¥"), 0xFF, .. encoding.GetBytes("b¥ rest")]);
+
+            Assert.AreEqual("a¥", _shellStream.Expect(new Regex("¥")));
+            Assert.AreEqual("?b¥", _shellStream.Expect(new Regex("¥")));
+            Assert.AreEqual(" rest", _shellStream.Read());
+        }
+
+        [TestMethod]
+        public void Expect_Regex_MatchEndsInsideSurrogatePair_KeepsItsBytes()
+        {
+            _channelSessionStub.Receive(Encoding.UTF8.GetBytes("\U0001F600x"));
+
+            // Regex "." matches a single char, i.e. here just the high surrogate of U+1F600.
+            // No byte count decodes to only that (the pair is one 4-byte UTF-8 sequence), so
+            // nothing is discarded and the next read repeats it, rather than losing or
+            // corrupting the pair.
+            Assert.AreEqual("", _shellStream.Expect(new Regex("^")));
+            Assert.AreEqual("\uD83D", _shellStream.Expect(new Regex("^.")));
+            Assert.AreEqual("\U0001F600x", _shellStream.Read());
         }
 
         [TestMethod]
@@ -393,6 +451,43 @@ namespace Renci.SshNet.Tests.Classes
 
             // Account for variance in system timer resolution.
             Assert.IsTrue(elapsed > TimeSpan.FromMilliseconds(180), elapsed.ToString());
+        }
+
+        /// <summary>
+        /// Wraps an encoding without overriding <see cref="Encoding.GetDecoder"/>, as a custom
+        /// encoding might.
+        /// </summary>
+        private sealed class CustomEncoding(Encoding inner) : Encoding
+        {
+            public override int GetByteCount(char[] chars, int index, int count)
+            {
+                return inner.GetByteCount(chars, index, count);
+            }
+
+            public override int GetBytes(char[] chars, int charIndex, int charCount, byte[] bytes, int byteIndex)
+            {
+                return inner.GetBytes(chars, charIndex, charCount, bytes, byteIndex);
+            }
+
+            public override int GetCharCount(byte[] bytes, int index, int count)
+            {
+                return inner.GetCharCount(bytes, index, count);
+            }
+
+            public override int GetChars(byte[] bytes, int byteIndex, int byteCount, char[] chars, int charIndex)
+            {
+                return inner.GetChars(bytes, byteIndex, byteCount, chars, charIndex);
+            }
+
+            public override int GetMaxByteCount(int charCount)
+            {
+                return inner.GetMaxByteCount(charCount);
+            }
+
+            public override int GetMaxCharCount(int byteCount)
+            {
+                return inner.GetMaxCharCount(byteCount);
+            }
         }
 
         private class ChannelSessionStub : IChannelSession

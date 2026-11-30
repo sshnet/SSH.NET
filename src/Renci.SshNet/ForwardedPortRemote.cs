@@ -120,7 +120,7 @@ namespace Renci.SshNet
         /// <param name="host">The host.</param>
         /// <param name="port">The port.</param>
         public ForwardedPortRemote(string boundHost, uint boundPort, string host, uint port)
-            : this(Dns.GetHostAddresses(boundHost)[0],
+            : this(IPAddress.TryParse(boundHost, out var parsedBoundHost) ? parsedBoundHost : Dns.GetHostAddresses(boundHost)[0],
                    boundPort,
                    Dns.GetHostAddresses(host)[0],
                    port)

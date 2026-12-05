@@ -1,5 +1,6 @@
 ﻿#nullable enable
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -494,7 +495,7 @@ namespace Renci.SshNet
                         {
                             var returnText = bufferText.Substring(0, match.Index + match.Length);
 #endif
-                            _readBuffer.Discard(_encoding.GetByteCount(returnText));
+                            _readBuffer.Discard(GetByteCountOfDecodedPrefix(bufferText, returnText));
 
                             expectAction.Action(returnText);
 
@@ -814,6 +815,114 @@ namespace Renci.SshNet
             return read == 0 ? -1 : b;
         }
 #endif
+
+        /// <summary>
+        /// Returns the number of bytes at the start of the read buffer that decode to
+        /// <paramref name="matchedText"/>.
+        /// </summary>
+        private int GetByteCountOfDecodedPrefix(string bufferText, string matchedText)
+        {
+            Debug.Assert(Monitor.IsEntered(_sync));
+            Debug.Assert(bufferText.StartsWith(matchedText, StringComparison.Ordinal));
+
+            var buffer = _readBuffer.DangerousGetUnderlyingBuffer();
+            var offset = _readBuffer.ActiveStartOffset;
+            var length = _readBuffer.ActiveLength;
+
+            // We start by re-encoding the matched text. This gives the correct count for valid
+            // text, but not when the buffer holds undecodable bytes: e.g. in UTF-8, FF decodes to
+            // U+FFFD, which re-encodes to three bytes. So we only use it if the remaining bytes
+            // decode to the rest of bufferText.
+            var byteCount = _encoding.GetByteCount(matchedText);
+
+            if (IsMatchBoundary(byteCount))
+            {
+                return byteCount;
+            }
+
+            // Otherwise, we decode matchedText.Length chars using Decoder.Convert and use its
+            // bytesUsed. Convert is not guaranteed to decode as much as possible but most built-in
+            // Encoding impls do, stopping at the end of the matched text. When the match ends
+            // inside a surrogate pair or a replacement string, whose bytes cannot be divided, it
+            // stops before it (or throws, below), keeping those bytes.
+            //
+            // In general though, we can't be sure we've got the correct bytesUsed: an Encoding
+            // using the base Decoder.Convert impl (which halves its input and decodes without
+            // flushing when the input is too large) may output exactly the matched text while
+            // holding the first byte(s) of the next character in its state and count them in
+            // bytesUsed. E.g. with bufferText="\uFFFD>本日 rest" (from FF 3E E6 9C AC ...) and
+            // matchedText="\uFFFD>", it can output "\uFFFD>" (charsUsed=2) but report
+            // bytesUsed=3, including the first byte of "本". For such an Encoding (or a stateful
+            // one like ISO-2022-JP, where Convert also consumes an escape sequence that directly
+            // follows the match), this is a best effort. If the need arose, more such cases could
+            // be handled by checking bytesUsed with IsMatchBoundary and, failing that, binary
+            // searching for the longest prefix that decodes to at most matchedText.Length chars.
+            var bytesUsed = 0;
+            var chars = ArrayPool<char>.Shared.Rent(matchedText.Length);
+            try
+            {
+                _encoding.GetDecoder().Convert(
+                    buffer,
+                    offset,
+                    length,
+                    chars,
+                    0,
+                    matchedText.Length,
+                    flush: true,
+                    out bytesUsed,
+                    out _,
+                    out _);
+            }
+            catch (ArgumentException)
+            {
+                // Not even the first decoded character (or surrogate pair, or replacement
+                // string) fits in matchedText.Length chars, so we keep its bytes.
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(chars);
+            }
+
+            return bytesUsed;
+
+            // Whether the bytes after the first byteCount decode to exactly the rest of bufferText.
+            // We only need to check the remainder: the caller returns matchedText (taken from
+            // bufferText) and discards the first byteCount bytes, which are never decoded again,
+            // and later reads only see the remaining bytes. So if those decode to the rest of
+            // bufferText, nothing is lost or repeated.
+            //
+            // This means the discarded bytes need not decode to matchedText on their own, when the
+            // cut splits an undecodable sequence. E.g. in UTF-8, C2 E2 A5 61 decodes to
+            // "\uFFFD\uFFFDa". For matchedText="\uFFFD", cutting after C2 E2 leaves A5 61, which
+            // decodes to "\uFFFDa" as required, even though C2 E2 alone decodes to "\uFFFD\uFFFD".
+            // Such a cut only changes how undecodable bytes are split, so it is fine, and checking
+            // the prefix as well would wrongly reject it.
+            //
+            // We compare the chars, not just their count: e.g. in Shift_JIS, cutting 5C 8C EA 63
+            // ("\語c") after two bytes leaves EA 63, which decodes to "鹹", the right length for "c".
+            bool IsMatchBoundary(int byteCount)
+            {
+                var rest = bufferText.AsSpan(matchedText.Length);
+
+                if (byteCount > length || _encoding.GetCharCount(buffer, offset + byteCount, length - byteCount) != rest.Length)
+                {
+                    return false;
+                }
+
+                var restChars = ArrayPool<char>.Shared.Rent(rest.Length);
+
+                try
+                {
+                    var restCharCount = _encoding.GetChars(buffer, offset + byteCount, length - byteCount, restChars, 0);
+
+                    return restChars.AsSpan(0, restCharCount).SequenceEqual(rest);
+                }
+                finally
+                {
+                    ArrayPool<char>.Shared.Return(restChars);
+                }
+            }
+        }
 
         private string GetString(int length)
         {

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Globalization;
 using System.Net;
+using System.Text.RegularExpressions;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -17,6 +18,20 @@ namespace Renci.SshNet.Tests.Classes
     [TestClass]
     public class ConnectionInfoTest : TestBase
     {
+        [TestMethod]
+        public void ClientVersionIsRenciSshNet()
+        {
+            var connectionInfo = new ConnectionInfo(
+                Resources.HOST,
+                Resources.USERNAME,
+                new KeyboardInteractiveAuthenticationMethod(Resources.USERNAME));
+
+            Assert.IsTrue(Regex.IsMatch(
+                connectionInfo.ClientVersion,
+                // Ends with e.g. 2024.1.1 plus some optional metadata not containing '-'
+                @"^SSH-2\.0-Renci\.SshNet\.SshClient\.\d{4}\.\d+\.\d+(_[a-zA-Z0-9_\.]+)?$"));
+        }
+
         [TestMethod]
         [TestCategory("ConnectionInfo")]
         public void ConstructorShouldNotThrowExceptionWhenProxyTypesIsNoneAndProxyHostIsNull()

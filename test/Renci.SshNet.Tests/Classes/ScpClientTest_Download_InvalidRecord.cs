@@ -41,9 +41,7 @@ namespace Renci.SshNet.Tests.Classes
                 .File(Name, Content)
                 .Line("E");
 
-            var result = transcript.Run(
-                client => client.Download("/remote", new DirectoryInfo(Destination)),
-                closeChannel: true);
+            var result = transcript.Run(client => client.Download("/remote", new DirectoryInfo(Destination)));
 
             Assert.IsTrue(result.Completed);
             Assert.IsNull(result.Exception, result.Exception?.ToString());
@@ -76,9 +74,7 @@ namespace Renci.SshNet.Tests.Classes
                 .File("after.txt", "abc")
                 .Line("E");
 
-            var result = transcript.Run(
-                client => client.Download("/remote", new DirectoryInfo(Destination)),
-                closeChannel: true);
+            var result = transcript.Run(client => client.Download("/remote", new DirectoryInfo(Destination)));
 
             AssertRejected(result, expectedSuccessStatuses: 2);
             AssertNothingOutsideDestination();
@@ -117,9 +113,7 @@ namespace Renci.SshNet.Tests.Classes
                 .Line(line)
                 .File("f", "abc");
 
-            var result = transcript.Run(
-                client => client.Download("/remote/f", new FileInfo(Target)),
-                closeChannel: true);
+            var result = transcript.Run(client => client.Download("/remote/f", new FileInfo(Target)));
 
             AssertRejected(result, expectedSuccessStatuses: 1);
             Assert.IsEmpty(Directory.GetFileSystemEntries(Destination));
@@ -138,9 +132,7 @@ namespace Renci.SshNet.Tests.Classes
                 .Line(line)
                 .File("f", "abc");
 
-            var result = transcript.Run(
-                client => client.Download("/remote/f", new FileInfo(Target)),
-                closeChannel: true);
+            var result = transcript.Run(client => client.Download("/remote/f", new FileInfo(Target)));
 
             AssertRejected(result, expectedSuccessStatuses: 2);
             Assert.IsEmpty(Directory.GetFileSystemEntries(Destination));
@@ -153,9 +145,7 @@ namespace Renci.SshNet.Tests.Classes
                 .Line("T1700000000 0 1700000000 0")
                 .File("server-name", "content");
 
-            var result = transcript.Run(
-                client => client.Download("/remote/f", new FileInfo(Target)),
-                closeChannel: true);
+            var result = transcript.Run(client => client.Download("/remote/f", new FileInfo(Target)));
 
             Assert.IsTrue(result.Completed);
             Assert.IsNull(result.Exception, result.Exception?.ToString());
@@ -180,9 +170,7 @@ namespace Renci.SshNet.Tests.Classes
 
             using (var destination = new MemoryStream())
             {
-                var result = transcript.Run(
-                    client => client.Download("/remote/f", destination),
-                    closeChannel: true);
+                var result = transcript.Run(client => client.Download("/remote/f", destination));
 
                 AssertRejected(result, expectedSuccessStatuses: 1);
                 Assert.AreEqual(0, destination.Length);

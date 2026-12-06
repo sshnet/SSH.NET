@@ -23,7 +23,7 @@ namespace Renci.SshNet.Tests.Classes
 
             using (var destination = new MemoryStream())
             {
-                var result = transcript.Run(client => client.Download("/remote/file", destination), closeChannel: true);
+                var result = transcript.Run(client => client.Download("/remote/file", destination));
 
                 Assert.IsTrue(result.Completed);
                 Assert.IsInstanceOfType<ScpException>(result.Exception);
@@ -43,7 +43,7 @@ namespace Renci.SshNet.Tests.Classes
 
             using (var destination = new MemoryStream())
             {
-                var result = transcript.Run(client => client.Download("/remote/file", destination), closeChannel: true);
+                var result = transcript.Run(client => client.Download("/remote/file", destination));
 
                 Assert.IsTrue(result.Completed);
                 Assert.IsNull(result.Exception, result.Exception?.ToString());

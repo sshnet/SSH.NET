@@ -17,7 +17,8 @@ namespace Renci.SshNet.Tests.Classes
     /// </summary>
     /// <remarks>
     /// Each name is checked both in a C (file) record and in a nested D (directory) record; the name
-    /// in the first D record is ignored, as the destination itself is used for it.
+    /// in the first D record is ignored, as the destination itself is used for it. Invalid names are also
+    /// checked in a C record that comes first, before any D record.
     /// </remarks>
     [TestClass]
     public class ScpClientTest_Download_PathAndDirectoryInfo_Names : ScpClientTranscriptTestBase
@@ -86,9 +87,15 @@ namespace Renci.SshNet.Tests.Classes
         [DataRow("nul\0byte")]
         public void InvalidName_ShouldThrowScpException(string name)
         {
-            foreach (var isDirectory in new[] { false, true })
+            foreach (var (transcript, acceptedRecordCount) in new[]
             {
-                var result = Download(name, isDirectory);
+                // The name in a first D record is ignored, but the name in a first C record is not.
+                (new ScpServerTranscript().File(name, "content"), 0),
+                (new ScpServerTranscript().Line("D0755 0 remote").File(name, "content").Line("E"), 1),
+                (new ScpServerTranscript().Line("D0755 0 remote").Line("D0755 0 " + name).File("inner.txt", "content").Line("E").Line("E"), 1),
+            })
+            {
+                var result = DownloadDirectory(transcript);
 
                 AssertNothingOutsideDestination(context: name);
                 Assert.IsInstanceOfType<ScpException>(result.Exception, result.Exception?.ToString());
@@ -96,8 +103,8 @@ namespace Renci.SshNet.Tests.Classes
                 Assert.IsEmpty(Directory.GetFileSystemEntries(Destination));
 
                 // The record with the invalid name is reported to the server instead of being acknowledged:
-                // the only success statuses are for the exec request and the first D record.
-                Assert.AreEqual(2, result.SentData.Count(data => data.Length == 1 && data[0] == 0));
+                // the only success statuses are for the exec request and any (D) record accepted before it.
+                Assert.AreEqual(1 + acceptedRecordCount, result.SentData.Count(data => data.Length == 1 && data[0] == 0));
                 Assert.IsTrue(result.SentData.Any(data => data.Length == 1 && data[0] == 1), "No error status was sent to the server.");
             }
         }
@@ -120,15 +127,20 @@ namespace Renci.SshNet.Tests.Classes
         [DataRow("file ")]
         public void InvalidName_OnWindows_ShouldThrowScpException(string name)
         {
-            foreach (var isDirectory in new[] { false, true })
+            foreach (var (transcript, acceptedRecordCount) in new[]
             {
-                var result = Download(name, isDirectory);
+                (new ScpServerTranscript().File(name, "content"), 0),
+                (new ScpServerTranscript().Line("D0755 0 remote").File(name, "content").Line("E"), 1),
+                (new ScpServerTranscript().Line("D0755 0 remote").Line("D0755 0 " + name).File("inner.txt", "content").Line("E").Line("E"), 1),
+            })
+            {
+                var result = DownloadDirectory(transcript);
 
                 AssertNothingOutsideDestination(context: name);
                 Assert.IsInstanceOfType<ScpException>(result.Exception, result.Exception?.ToString());
                 Assert.Contains("not a valid local name", result.Exception.Message, StringComparison.Ordinal);
                 Assert.IsEmpty(Directory.GetFileSystemEntries(Destination));
-                Assert.AreEqual(2, result.SentData.Count(data => data.Length == 1 && data[0] == 0));
+                Assert.AreEqual(1 + acceptedRecordCount, result.SentData.Count(data => data.Length == 1 && data[0] == 0));
                 Assert.IsTrue(result.SentData.Any(data => data.Length == 1 && data[0] == 1), "No error status was sent to the server.");
             }
         }

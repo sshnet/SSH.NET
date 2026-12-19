@@ -282,9 +282,11 @@ namespace Renci.SshNet
 
         public Task<T> WaitOnHandleAsync<T>(TaskCompletionSource<T> tcs, int millisecondsTimeout, CancellationToken cancellationToken)
         {
-            return tcs.Task.IsCompleted ? tcs.Task
-                : cancellationToken.IsCancellationRequested ? Task.FromCanceled<T>(cancellationToken)
-                : DoWaitAsync(tcs, millisecondsTimeout, cancellationToken);
+            return tcs.Task.IsCompleted
+                ? tcs.Task
+                : cancellationToken.IsCancellationRequested
+                    ? Task.FromCanceled<T>(cancellationToken)
+                    : DoWaitAsync(tcs, millisecondsTimeout, cancellationToken);
 
             async Task<T> DoWaitAsync(TaskCompletionSource<T> tcs, int millisecondsTimeout, CancellationToken cancellationToken)
             {

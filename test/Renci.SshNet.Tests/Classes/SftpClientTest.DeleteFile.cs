@@ -6,9 +6,6 @@ using Renci.SshNet.Tests.Properties;
 
 namespace Renci.SshNet.Tests.Classes
 {
-    /// <summary>
-    /// Implementation of the SSH File Transfer Protocol (SFTP) over SSH.
-    /// </summary>
     public partial class SftpClientTest
     {
         [TestMethod]

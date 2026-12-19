@@ -648,9 +648,9 @@ namespace Renci.SshNet
             var handle = await _sftpSession.RequestOpenDirAsync(fullPath, cancellationToken).ConfigureAwait(false);
             try
             {
-                var basePath = (fullPath[fullPath.Length - 1] == '/') ?
-                    fullPath :
-                    fullPath + '/';
+                var basePath = (fullPath[fullPath.Length - 1] == '/')
+                    ? fullPath
+                    : fullPath + '/';
 
                 while (true)
                 {

@@ -53,8 +53,8 @@ namespace Renci.SshNet
                     }
 
                     var key = GetCipherKey(_passPhrase, 192 / 8);
-                    using var ssh2Сipher = new TripleDesCipher(key, new byte[8], CipherMode.CBC, pkcs7Padding: false);
-                    keyData = ssh2Сipher.Decrypt(dataReader.ReadBytes(blobSize));
+                    using var cipher = new TripleDesCipher(key, new byte[8], CipherMode.CBC, pkcs7Padding: false);
+                    keyData = cipher.Decrypt(dataReader.ReadBytes(blobSize));
                 }
                 else
                 {

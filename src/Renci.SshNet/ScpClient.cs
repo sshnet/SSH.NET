@@ -1207,9 +1207,9 @@ namespace Renci.SshNet
             {
                 get
                 {
-                    return IsCaseSensitive ?
-                        StringComparison.Ordinal :
-                        StringComparison.OrdinalIgnoreCase;
+                    return IsCaseSensitive
+                        ? StringComparison.Ordinal
+                        : StringComparison.OrdinalIgnoreCase;
                 }
             }
 

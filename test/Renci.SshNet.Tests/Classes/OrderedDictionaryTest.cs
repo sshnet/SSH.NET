@@ -378,7 +378,9 @@ namespace Renci.SshNet.Tests.Classes
         {
             OrderedDictionary<string, float> o = new() { { "a", 4 }, { "b", 8 }, { "c", 12 }, { "d", 16 } };
 
+#pragma warning disable S9414 // Local variable declarations and assignments should be joined
             ArgumentOutOfRangeException ex;
+#pragma warning restore S9414 // Local variable declarations and assignments should be joined
 
             ex = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => o.SetPosition(-1, 0));
             Assert.AreEqual("index", ex.ParamName);

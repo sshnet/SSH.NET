@@ -290,9 +290,19 @@ namespace Renci.SshNet
             _channel.ExtendedDataReceived += Channel_ExtendedDataReceived;
             _channel.RequestReceived += Channel_RequestReceived;
             _channel.Closed += Channel_Closed;
-            _channel.Open();
 
-            _ = _channel.SendExecRequest(CommandText);
+            try
+            {
+                _channel.Open();
+
+                _ = _channel.SendExecRequest(CommandText);
+            }
+            catch (Exception ex)
+            {
+                _ = _tcs.TrySetException(ex);
+                SetAsyncComplete(setResult: false);
+                return _tcs.Task;
+            }
 
             if (CommandTimeout != Timeout.InfiniteTimeSpan)
             {

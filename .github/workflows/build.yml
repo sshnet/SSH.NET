@@ -27,7 +27,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
 
     - name: Build Unit Tests .NET
       run: dotnet build -f $DOTNET_TARGET_FRAMEWORK test/Renci.SshNet.Tests/
@@ -44,7 +44,7 @@ jobs:
           --logger GitHubActions \
           -p:CollectCoverage=true \
           -p:CoverletOutputFormat=cobertura \
-          -p:CoverletOutput=../../coverlet/linux_unit_test_net_10_coverage.xml \
+          -p:CoverletOutput=../../coverlet/linux_unit_test_${{ env.DOTNET_TARGET_FRAMEWORK }}_coverage.xml \
           test/Renci.SshNet.Tests/
 
     - name: Run Integration Tests .NET
@@ -56,7 +56,7 @@ jobs:
           --logger GitHubActions \
           -p:CollectCoverage=true \
           -p:CoverletOutputFormat=cobertura \
-          -p:CoverletOutput=../../coverlet/linux_integration_test_net_10_coverage.xml \
+          -p:CoverletOutput=../../coverlet/linux_integration_test_${{ env.DOTNET_TARGET_FRAMEWORK }}_coverage.xml \
           test/Renci.SshNet.IntegrationTests/
 
     - name: Archive Coverlet Results
@@ -75,7 +75,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
 
     - name: Build Solution
       run: dotnet build Renci.SshNet.slnx
@@ -101,7 +101,7 @@ jobs:
           --logger GitHubActions `
           -p:CollectCoverage=true `
           -p:CoverletOutputFormat=cobertura `
-          -p:CoverletOutput=../../coverlet/windows_unit_test_net_10_coverage.xml `
+          -p:CoverletOutput=../../coverlet/windows_unit_test_${{ env.DOTNET_TARGET_FRAMEWORK }}_coverage.xml `
           test/Renci.SshNet.Tests/
 
     - name: Run Unit Tests .NET Framework
@@ -127,7 +127,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
 
     - name: Setup WSL2
       uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
@@ -170,7 +170,7 @@ jobs:
         persist-credentials: false
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
 
     - name: Setup WSL2
       uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
@@ -193,7 +193,7 @@ jobs:
           --logger GitHubActions `
           -p:CollectCoverage=true `
           -p:CoverletOutputFormat=cobertura `
-          -p:CoverletOutput=..\..\coverlet\windows_integration_test_net_9_coverage.xml `
+          -p:CoverletOutput=..\..\coverlet\windows_integration_test_${{ env.DOTNET_TARGET_FRAMEWORK }}_coverage.xml `
           test\Renci.SshNet.IntegrationTests\
 
     - name: Archive Coverlet Results

@@ -5,9 +5,6 @@ using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-#if NETFRAMEWORK
-using Renci.SshNet.Abstractions;
-#endif
 using Renci.SshNet.Common;
 using Renci.SshNet.Tests.Common;
 

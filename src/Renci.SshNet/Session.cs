@@ -2102,9 +2102,9 @@ namespace Renci.SshNet
         {
             return new KeyExchangeInitMessage
             {
-                KeyExchangeAlgorithms = includeStrictKexPseudoAlgorithm ?
-                                        ConnectionInfo.KeyExchangeAlgorithms.Keys.Concat(["kex-strict-c-v00@openssh.com"]).ToArray() :
-                                        ConnectionInfo.KeyExchangeAlgorithms.Keys.ToArray(),
+                KeyExchangeAlgorithms = includeStrictKexPseudoAlgorithm
+                    ? [.. ConnectionInfo.KeyExchangeAlgorithms.Keys, "kex-strict-c-v00@openssh.com"]
+                    : [.. ConnectionInfo.KeyExchangeAlgorithms.Keys],
                 ServerHostKeyAlgorithms = ConnectionInfo.HostKeyAlgorithms.Keys.ToArray(),
                 EncryptionAlgorithmsClientToServer = ConnectionInfo.Encryptions.Keys.ToArray(),
                 EncryptionAlgorithmsServerToClient = ConnectionInfo.Encryptions.Keys.ToArray(),

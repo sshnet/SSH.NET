@@ -187,7 +187,7 @@ namespace Renci.SshNet
 
         private void InternalStart()
         {
-            var addr = Dns.GetHostAddresses(BoundHost)[0];
+            var addr = IPAddress.TryParse(BoundHost, out var parsed) ? parsed : Dns.GetHostAddresses(BoundHost)[0];
             var ep = new IPEndPoint(addr, (int)BoundPort);
 
             _listener = new Socket(ep.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };

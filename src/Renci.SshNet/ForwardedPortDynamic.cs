@@ -157,7 +157,7 @@ namespace Renci.SshNet
             var ip = IPAddress.Any;
             if (!string.IsNullOrEmpty(BoundHost))
             {
-                ip = Dns.GetHostAddresses(BoundHost)[0];
+                ip = IPAddress.TryParse(BoundHost, out var parsed) ? parsed : Dns.GetHostAddresses(BoundHost)[0];
             }
 
             var ep = new IPEndPoint(ip, (int)BoundPort);

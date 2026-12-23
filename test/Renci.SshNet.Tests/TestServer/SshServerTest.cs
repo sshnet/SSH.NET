@@ -1,11 +1,15 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Renci.SshNet.Common;
+using Renci.SshNet.Messages.Connection;
 using Renci.SshNet.Messages.Transport;
 
 namespace Renci.SshNet.Tests.TestServer
@@ -109,6 +113,69 @@ namespace Renci.SshNet.Tests.TestServer
             var innerException = Assert.IsInstanceOfType<NotImplementedException>(exception.InnerException);
 
             Assert.AreEqual("the server gave up", innerException.Message);
+        }
+
+        [TestMethod]
+        [Timeout(10_000)]
+        public void CommandRequestHandler_ConversesOnTheChannel()
+        {
+            // More than a packet's worth each way, so that both ends split it.
+            var input = string.Concat(Enumerable.Range(0, 20_000).Select(i => i.ToString(CultureInfo.InvariantCulture)));
+
+            Server.Start(handleChannelRequest: static async (channel, request) =>
+            {
+                if (request.Command != "cat")
+                {
+                    throw new InvalidDataException($"Expected 'exec cat' but got '{request.RequestName} {request.Command}'.");
+                }
+
+                await channel.SendSuccessAsync();
+
+                using var received = new MemoryStream();
+                await channel.Data.CopyToAsync(received);
+
+                await channel.SendDataAsync(received.ToArray());
+                await channel.SendExitStatusAsync(0);
+                await channel.SendEofAsync();
+                await channel.SendCloseAsync();
+            });
+
+            using var client = new SshClient(Server.CreateConnectionInfo());
+            client.Connect();
+            using var command = client.CreateCommand("cat");
+
+            var asyncResult = command.BeginExecute();
+
+            using (var inputStream = command.CreateInputStream())
+            {
+                inputStream.Write(Encoding.ASCII.GetBytes(input), 0, input.Length);
+            }
+
+            Assert.AreEqual(input, command.EndExecute(asyncResult));
+            Assert.AreEqual(0, command.ExitStatus);
+            Assert.HasCount(3, Server.ReceivedMessages.OfType<ChannelDataMessage>().ToArray());
+        }
+
+        [TestMethod]
+        [Timeout(10_000)]
+        public void FailingChannelRequestHandler_DropsTheClientAndIsReported()
+        {
+            using var server = new SshServer();
+
+            server.Start(handleChannelRequest: static (_, _) => throw new NotImplementedException("the handler gave up"));
+
+            using var client = new SshClient(server.CreateConnectionInfo());
+            client.Connect();
+
+            _ = Assert.ThrowsExactly<SshConnectionException>(() => client.RunCommand("anything"));
+
+            server.Dispose();
+
+            var exception = Assert.ThrowsExactly<InvalidOperationException>(server.ThrowIfFaulted);
+
+            var innerException = Assert.IsInstanceOfType<NotImplementedException>(exception.InnerException);
+
+            Assert.AreEqual("the handler gave up", innerException.Message);
         }
     }
 }

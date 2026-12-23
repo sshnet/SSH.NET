@@ -477,7 +477,7 @@ namespace Renci.SshNet.Tests.TestServer
                     {
                         await handler().ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (ex is not (IOException or SocketException or ObjectDisposedException))
+                    catch
                     {
                         // Drop the client, so that it fails at once, and the loop with it.
                         _socket!.Dispose();

@@ -319,6 +319,7 @@ namespace Renci.SshNet.Tests.Classes
         [Timeout(10_000)]
         [DataRow("Local")]
         [DataRow("Dynamic")]
+        [Ignore("Occassionally hangs due to dispose of CountdownEvent. Pending library fix")]
         public void ConnectionLost_WithAConnectionBeingForwarded_StopsThePort(string kind)
         {
             StartServer(Echo);

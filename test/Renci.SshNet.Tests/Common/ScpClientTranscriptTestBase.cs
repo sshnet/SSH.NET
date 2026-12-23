@@ -81,9 +81,7 @@ namespace Renci.SshNet.Tests.Common
         /// </summary>
         protected ScpTranscriptResult DownloadDirectory(ScpServerTranscript transcript, string destinationPath = null)
         {
-            return transcript.Run(
-                client => client.Download("/remote", new DirectoryInfo(destinationPath ?? Destination)),
-                closeChannel: true);
+            return transcript.Run(client => client.Download("/remote", new DirectoryInfo(destinationPath ?? Destination)));
         }
 
         /// <summary>

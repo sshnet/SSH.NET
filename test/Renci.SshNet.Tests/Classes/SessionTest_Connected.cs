@@ -286,5 +286,32 @@ namespace Renci.SshNet.Tests.Classes
                 server.ThrowIfFaulted();
             }
         }
+
+        [TestMethod]
+        public void ChannelRemotePacketSizeZero_SendingDataReturns()
+        {
+            Server.Start(static async server =>
+            {
+                await server.ExchangeIdentificationAsync();
+                await server.NegotiateAlgorithmsAsync();
+                await server.ExchangeKeysAsync();
+                await server.AuthenticateAsync();
+                await server.ServeAsync(static (channel, _) => channel.SendSuccessAsync(), maximumPacketSize: 0);
+            });
+
+            using var client = new SshClient(Server.CreateConnectionInfo());
+            client.Connect();
+            using var command = client.CreateCommand("cat");
+
+            _ = command.BeginExecute();
+
+            using (var inputStream = command.CreateInputStream())
+            {
+                inputStream.Write([1, 2, 3, 4], 0, 4); // Regression test against infinite loop (6ee878f3).
+            }
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => Server.ReceivedMessages.OfType<ChannelEofMessage>().Any(), WaitTimeout));
+            Assert.IsEmpty(Server.ReceivedMessages.OfType<ChannelDataMessage>());
+        }
     }
 }

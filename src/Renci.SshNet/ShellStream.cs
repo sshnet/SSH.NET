@@ -1092,10 +1092,15 @@ namespace Renci.SshNet
                 // But we do own _channel
                 _channel.DataReceived -= Channel_DataReceived;
                 _channel.Closed -= Channel_Closed;
-                _channel.Dispose();
 
                 Monitor.PulseAll(_sync);
             }
+
+            // Dispose the channel outside of the lock. Disposing it closes it, which
+            // waits for the message listener thread if that thread is currently
+            // handling the server's SSH_MSG_CHANNEL_CLOSE, and that thread may in
+            // turn be waiting for _sync in Channel_Closed (issue #1851).
+            _channel.Dispose();
 
             base.Dispose(disposing);
         }

@@ -125,6 +125,40 @@ namespace Renci.SshNet.Tests.Classes
             Assert.ThrowsExactly<ObjectDisposedException>(() => shellStream.Write(bytes, 0, bytes.Length));
         }
 
+        [TestMethod] // issue #1851
+        public void Dispose_ChannelClosedConcurrently_DoesNotDeadlock()
+        {
+            EventHandler<ChannelEventArgs> channelClosed = null;
+            _channelSessionMock.SetupAdd(p => p.Closed += It.IsAny<EventHandler<ChannelEventArgs>>())
+                               .Callback((EventHandler<ChannelEventArgs> handler) => channelClosed += handler);
+            _channelSessionMock.SetupRemove(p => p.Closed -= It.IsAny<EventHandler<ChannelEventArgs>>())
+                               .Callback((EventHandler<ChannelEventArgs> handler) => channelClosed -= handler);
+
+            var shellStream = CreateShellStream();
+
+            // The message listener thread takes its copy of the Closed handlers when it receives
+            // SSH_MSG_CHANNEL_CLOSE, which can happen just before ShellStream.Dispose unsubscribes.
+            var listenerClosedHandler = channelClosed;
+            Assert.IsNotNull(listenerClosedHandler);
+
+            var closedHandlerReturned = false;
+
+            // Channel.Dispose waits on the channel's messaging lock, which the listener thread
+            // holds while it raises Closed. So Dispose cannot return until the Closed handler has.
+            _channelSessionMock.Setup(p => p.Dispose())
+                               .Callback(() =>
+                                   {
+                                       var listenerThread = new Thread(() => listenerClosedHandler(_channelSessionMock.Object, new ChannelEventArgs(5)));
+                                       listenerThread.Start();
+                                       closedHandlerReturned = listenerThread.Join(TimeSpan.FromSeconds(5));
+                                   });
+
+            shellStream.Dispose();
+
+            Assert.IsTrue(closedHandlerReturned, "The Closed handler was blocked while the channel was being disposed.");
+            _channelSessionMock.Verify(p => p.Dispose(), Times.Once());
+        }
+
         [TestMethod]
         public void ChangeWindowSize_AfterDispose_ThrowsObjectDisposedException()
         {

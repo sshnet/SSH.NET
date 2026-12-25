@@ -5,6 +5,7 @@ using System.Threading;
 
 using Microsoft.Extensions.Logging;
 
+using Renci.SshNet.Abstractions;
 using Renci.SshNet.Common;
 
 namespace Renci.SshNet
@@ -265,11 +266,13 @@ namespace Renci.SshNet
                 return;
             }
 
+            // process the connection on another thread: ProcessAccept blocks for the lifetime
+            // of the forwarded connection, and when another connection is already queued,
+            // StartAccept completes synchronously and calls AcceptCompleted on this thread
+            _ = ThreadAbstraction.ExecuteThreadLongRunning(() => ProcessAccept(clientSocket));
+
             // accept new connection
             StartAccept(e);
-
-            // process connection
-            ProcessAccept(clientSocket);
         }
 
         private void ProcessAccept(Socket clientSocket)

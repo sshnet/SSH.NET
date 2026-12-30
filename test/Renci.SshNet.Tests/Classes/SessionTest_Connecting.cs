@@ -1,4 +1,8 @@
 #nullable enable
+using System;
+using System.Net;
+using System.Net.Sockets;
+
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Renci.SshNet.Common;
@@ -8,11 +12,44 @@ using Renci.SshNet.Tests.TestServer;
 namespace Renci.SshNet.Tests.Classes
 {
     /// <summary>
-    /// What the client does while it connects, against a server that misbehaves.
+    /// What the client does while it connects, against a server that misbehaves or is not there.
     /// </summary>
     [TestClass]
     public class SessionTest_Connecting : SshServerTestBase
     {
+        [TestMethod]
+        public void NothingListensOnThePort_ShouldThrow()
+        {
+            // A bound socket that is not listening holds the port, so the connection is refused.
+            using var notListening = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            notListening.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+
+            using var client = new SshClient("127.0.0.1", ((IPEndPoint)notListening.LocalEndPoint!).Port, "user", "password");
+
+            var exception = Assert.ThrowsExactly<SocketException>(client.Connect);
+
+            Assert.AreEqual(SocketError.ConnectionRefused, exception.SocketErrorCode);
+        }
+
+        [TestMethod]
+        public void ConnectionIsNotEstablishedInTime_ShouldThrow()
+        {
+            // The one place in the listener's queue is taken, so the client's connection is left waiting.
+            using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            listener.Listen(0);
+
+            using var queued = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            queued.Connect(listener.LocalEndPoint!);
+
+            using var client = new SshClient("127.0.0.1", ((IPEndPoint)listener.LocalEndPoint!).Port, "user", "password");
+            client.ConnectionInfo.Timeout = TimeSpan.FromMilliseconds(200);
+
+            var exception = Assert.ThrowsExactly<SshOperationTimeoutException>(client.Connect);
+
+            Assert.AreEqual("Connection failed to establish within 200 milliseconds.", exception.Message);
+        }
+
         [TestMethod]
         public void ServerWaitsForClientKeyExchangeInit_ShouldConnect()
         {
